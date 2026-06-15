@@ -1,6 +1,7 @@
 import streamlit as st
 import os
 import glob
+import subprocess
 from PIL import Image
 
 # 1. 페이지 설정 및 디자인 개선
@@ -37,6 +38,13 @@ st.markdown("""
     }
 </style>
 """, unsafe_allow_html=True)
+
+# Helper to find git executable on Windows
+def get_git_path():
+    default_path = "C:\\Program Files\\Git\\cmd\\git.exe"
+    if os.path.exists(default_path):
+        return default_path
+    return "git"
 
 # 2. 로고 검색 및 로드
 def get_logo_image():
@@ -150,6 +158,47 @@ _
         "youtube": youtube_content.strip()
     }
 
+# Git upload helper
+def push_to_github(username, token, repo_url):
+    git_bin = get_git_path()
+    try:
+        # Check if initialized
+        if not os.path.exists(".git"):
+            subprocess.run([git_bin, "init"], check=True)
+        
+        # Configure user
+        subprocess.run([git_bin, "config", "user.name", username], check=True)
+        subprocess.run([git_bin, "config", "user.email", f"{username}@users.noreply.github.com"], check=True)
+            
+        # Add all files
+        subprocess.run([git_bin, "add", "."], check=True)
+        
+        # Commit (ignore error if nothing to commit)
+        subprocess.run([git_bin, "commit", "-m", "Deploy to Streamlit Cloud"], capture_output=True)
+        
+        # Branch
+        subprocess.run([git_bin, "branch", "-M", "main"], check=True)
+        
+        # Set authenticated remote URL
+        clean_url = repo_url.replace("https://", "").replace("http://", "")
+        # Remove trailing slash or .git if user included it to keep clean
+        if clean_url.endswith(".git"):
+            clean_url = clean_url[:-4]
+        auth_url = f"https://{username}:{token}@{clean_url}.git"
+        
+        # Re-add remote
+        subprocess.run([git_bin, "remote", "remove", "origin"], capture_output=True)
+        subprocess.run([git_bin, "remote", "add", "origin", auth_url], check=True)
+        
+        # Push
+        result = subprocess.run([git_bin, "push", "-u", "origin", "main", "--force"], capture_output=True, text=True)
+        if result.returncode == 0:
+            return True, "성공적으로 GitHub에 업로드되었습니다!"
+        else:
+            return False, f"업로드 실패: {result.stderr}"
+    except Exception as e:
+        return False, f"오류 발생: {str(e)}"
+
 # Main Application
 def main():
     st.markdown("<h1 class='main-title'>🧘 마음수련 콘텐츠 자동화 봇</h1>", unsafe_allow_html=True)
@@ -163,12 +212,31 @@ def main():
     # 사이드바 안내
     st.sidebar.header("🛠️ 사용 가이드")
     st.sidebar.markdown("""
-    1. **원본 글**에 본인의 오늘 생각, 감정, 명상 중 얻은 생각 등을 편하게 작성해 주세요.
-    2. **오늘의 명상 주제**에 오늘 하루 중심이 될 키워드나 문구를 입력해 주세요.
+    1. **원본 글**에 오늘 느꼈던 감정이나 일기 등을 작성해 주세요.
+    2. **오늘의 명상 주제**에 오늘 하루 중심이 될 키워드를 입력해 주세요.
     3. **콘텐츠 자동 생성하기**를 누르면 끝!
-    
-    *※ 하단 탭에서 손쉽게 복사하고 텍스트 파일로 일괄 저장할 수 있습니다.*
     """)
+
+    # GitHub Deploy Section in Sidebar
+    st.sidebar.markdown("---")
+    st.sidebar.header("🚀 GitHub 간편 업로드 (배포)")
+    with st.sidebar.expander("GitHub에 소스 코드 올리기"):
+        gh_user = st.text_input("GitHub 사용자명 (ID)", placeholder="예: parksoyoun95-maker")
+        gh_repo = st.text_input("GitHub 리포지토리 URL", value="https://github.com/parksoyoun95-maker/mindfulness-content-bot.git")
+        
+        st.markdown("[👉 토큰 발급 받기](https://github.com/settings/tokens/new?scopes=repo&description=Streamlit-Deploy) *(클릭하여 토큰을 생성하고 아래 입력란에 붙여넣으세요)*")
+        gh_token = st.text_input("GitHub Personal Access Token (PAT)", type="password", placeholder="ghp_...")
+        
+        if st.button("GitHub에 소스 코드 업로드"):
+            if not gh_user or not gh_token or not gh_repo:
+                st.error("GitHub ID, 리포지토리 URL, 토큰(PAT)을 모두 입력해 주세요.")
+            else:
+                with st.spinner("GitHub에 업로드 중..."):
+                    success, msg = push_to_github(gh_user, gh_token, gh_repo)
+                    if success:
+                        st.success(msg)
+                    else:
+                        st.error(msg)
 
     # 초기값 조회
     default_text = get_initial_text()
